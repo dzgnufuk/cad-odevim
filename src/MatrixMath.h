@@ -1,7 +1,7 @@
 #ifndef MATH_HELPER
 #define MATH_HELPER
 
-#include "GL/glu.h"
+#include <qopengl.h>
 #include <math.h>
 #include <stdio.h>
 

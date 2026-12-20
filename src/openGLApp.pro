@@ -7,8 +7,9 @@
 QT       += core gui opengl
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
+greaterThan(QT_MAJOR_VERSION, 5): QT += openglwidgets
 
-TARGET = openGLApp
+TARGET = UfuksCAD
 TEMPLATE = app
 
 
@@ -20,12 +21,14 @@ SOURCES += main.cpp\
 HEADERS  += openglapp.h \
     mypanelopengl.h \
     MatrixMath.h \
+    RotationInfo.h \
 
 FORMS    += openglapp.ui
 
 OTHER_FILES += \
     vertexShader.vsh \
-    fragmentShader.fsh
+    fragmentShader.fsh \
+    style.qss
 
 RESOURCES += resources.qrc
 

@@ -2,6 +2,9 @@
 #define OPENGLAPP_H
 
 #include <QMainWindow>
+#include <QMatrix4x4>
+
+class QLabel;
 
 namespace Ui {
 class OpenGLApp;
@@ -17,6 +20,9 @@ public:
 
 private:
     Ui::OpenGLApp *ui;
+    QLabel *matrixCells[4][4];
+
+    void showModelMatrix(const QMatrix4x4 &m);
 
 signals:
     void sendTranslation(double, double, double);

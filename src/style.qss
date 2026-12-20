@@ -1,0 +1,93 @@
+/* Ufuk's CAD - koyu tema */
+
+QMainWindow, QScrollArea, #controlPanel {
+    background: #1e1f22;
+}
+
+QLabel[role="title"] {
+    font-size: 18px;
+    font-weight: 600;
+    color: #e6e6e6;
+    padding: 2px 0 4px 2px;
+}
+
+QLabel[role="axis"] {
+    color: #8a8f98;
+    qproperty-alignment: AlignCenter;
+}
+
+QGroupBox {
+    background: #2b2d31;
+    border: 1px solid #3a3d43;
+    border-radius: 6px;
+    margin-top: 14px;
+    padding: 10px 8px 8px 8px;
+    font-weight: 600;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 4px;
+    color: #9cc4ff;
+}
+
+QPushButton {
+    background: #3a3d43;
+    border: 1px solid #4a4e55;
+    border-radius: 4px;
+    padding: 5px 12px;
+    color: #e6e6e6;
+}
+
+QPushButton:hover {
+    background: #454950;
+}
+
+QPushButton:pressed {
+    background: #2f3237;
+}
+
+QPushButton:checked {
+    background: #3d6fb6;
+    border-color: #5a8fd8;
+    color: #ffffff;
+}
+
+QPushButton[primary="true"] {
+    background: #2f5a96;
+    border-color: #3d6fb6;
+}
+
+QPushButton[primary="true"]:hover {
+    background: #3a69ab;
+}
+
+QPushButton:disabled {
+    color: #6b6f76;
+}
+
+QSplitter::handle {
+    background: #2b2d31;
+    width: 4px;
+}
+
+QSplitter::handle:hover {
+    background: #3d6fb6;
+}
+
+QLabel[role="matrix"], QLabel[role="matrixTrans"], QLabel[role="matrixDim"] {
+    font-family: "Menlo", "Consolas", monospace;
+    font-size: 12px;
+    font-weight: normal;
+    color: #e6e6e6;
+}
+
+QLabel[role="matrixTrans"] {
+    color: #9cc4ff;
+}
+
+QLabel[role="matrixDim"] {
+    color: #6b6f76;
+}
