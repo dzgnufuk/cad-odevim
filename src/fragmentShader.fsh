@@ -6,12 +6,23 @@ uniform float lightIntensity;    // ışık şiddeti I, kandela (cd); 1 cd = ref
 uniform float attenuation;       // mesafeyle zayıflama katsayısı k: att = 1 / (1 + k·d²), 0 = kapalı
 uniform float specularStrength;  // yansıma (specular) katsayısı ks, 0 = mat, 1 = tam parlak
 
+// ---- TEXTURE ----
+uniform sampler2D tex;     // bağlı doku (texture unit 0)
+uniform int useTexture;    // 1 = yüzey rengi dokudan okunur, 0 = vertex rengi kullanılır
+uniform int mappingMode;   // 0 = per-vertex UV, 1 = planar, 2 = spherical, 3 = cylindrical
+uniform float uvScale;     // tiling: UV bu sayıyla çarpılır (Repeat'te doku o kadar tekrar eder)
+
 varying vec4 color;
 varying vec3 eyeNormal;
 varying vec3 eyePos;
+varying vec2 gouraudLight;
+varying vec2 uv;
+varying vec3 objPos;
+
+const float PI = 3.14159265;
 
 // vertexShader.vsh içindekiyle aynı Phong aydınlatma modeli
-vec3 lighting(vec3 N, vec3 P, vec3 baseColor)
+vec2 computeLight(vec3 N, vec3 P)
 {
     vec3 V = normalize(-P);
     if(dot(N, V) < 0.0) N = -N;
@@ -23,20 +34,51 @@ vec3 lighting(vec3 N, vec3 P, vec3 baseColor)
     float diffuse  = max(dot(N, L), 0.0);
     float specular = (diffuse > 0.0) ? pow(max(dot(R, V), 0.0), 32.0) : 0.0;
 
-    // Işık uzaklaştıkça zayıflar (ters kare yasası); ambient ışık mesafeden etkilenmez
     float d2  = dot(toLight, toLight);
-    // Doğrudan gelen ışık: I · cosθ / (1 + k·d²)  (k = 1 iken uzakta fizikteki E = I·cosθ / d² lux yasasına yaklaşır)
     float att = lightIntensity / (1.0 + attenuation * d2);
 
-    return baseColor * (ambient + 0.75 * diffuse * att) + vec3(specularStrength) * specular * att;
+    return vec2(ambient + 0.75 * diffuse * att, specularStrength * specular * att);
+}
+
+// TEXTURE: doku koordinatı fonksiyonları. 3B noktadan (nesne uzayı) 2B (u, v) üretir.
+// Nesne uzayı kullanıldığı için küp döndürülünce/ölçeklenince doku da onunla birlikte hareket eder.
+// Küp nesne uzayında -0.25..0.25 aralığında: "/ 0.5 + 0.5" bu aralığı 0..1'e taşır.
+vec2 textureCoord()
+{
+    vec2 st;
+    if(mappingMode == 1){
+        // Planar: XY düzlemine dik izdüşüm, z atılır.
+        // Ön/arka yüzde doku düzgün; yan yüzlerde tek piksel sütunu uzar (planar'ın bilinen kusuru).
+        st = objPos.xy / 0.5 + 0.5;
+    }else if(mappingMode == 2){
+        // Spherical: noktanın merkeze göre yönü -> boylam (u) ve enlem (v)
+        vec3 d = normalize(objPos);
+        st = vec2(0.5 + atan(d.z, d.x) / (2.0 * PI),
+                  0.5 + asin(d.y) / PI);
+    }else if(mappingMode == 3){
+        // Cylindrical: Y ekseni etrafında açı (u), yükseklik (v)
+        st = vec2(0.5 + atan(objPos.z, objPos.x) / (2.0 * PI),
+                  objPos.y / 0.5 + 0.5);
+    }else{
+        // Per-vertex: köşelerde verilen UV'ler üçgen boyunca interpole edildi
+        st = uv;
+    }
+    // Not: spherical/cylindrical'da atan() -x yönünde 1'den 0'a atlar (dikiş / seam).
+    // Mipmap açıkken GPU bu sıçramayı çok büyük bir türev sanıp en küçük mip seviyesini seçer;
+    // bu yüzden o hatta ince bir çizgi görünür.
+    return st * uvScale;
 }
 
 void main(void){
+    // Yüzey rengi: doku açıksa dokudan (texture lookup), değilse vertex renginden
+    vec4 base = (useTexture == 1) ? texture2D(tex, textureCoord()) : color;
+
     if(shadingMode == 2){
-        // Interpole edilen normal birim uzunlukta değildir; yeniden normalize et
-        gl_FragColor = vec4(lighting(normalize(eyeNormal), eyePos, color.rgb), color.a);
+        // Phong: ışık her pikselde; interpole edilen normal yeniden normalize edilir
+        vec2 l = computeLight(normalize(eyeNormal), eyePos);
+        gl_FragColor = vec4(base.rgb * l.x + vec3(l.y), base.a);
     }else{
-        // Gouraud'da renk zaten vertex shader'da hesaplandı
-        gl_FragColor = color;
+        // Gouraud: köşelerde hesaplanıp interpole edilen çarpanlar (shadingMode 0'da (1, 0) = ışıksız)
+        gl_FragColor = vec4(base.rgb * gouraudLight.x + vec3(gouraudLight.y), base.a);
     }
 }

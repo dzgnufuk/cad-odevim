@@ -4,6 +4,8 @@
 #include <QOpenGLWidget>
 #include <QOpenGLBuffer>
 #include <QOpenGLShaderProgram>
+#include <QOpenGLTexture>
+#include <QImage>
 #include <QMatrix4x4>
 #include <QPoint>
 #include <vector>
@@ -29,6 +31,8 @@ public:
 
 signals:
     void modelMatrixChanged(const QMatrix4x4 &m);
+    // initializeGL'de bir kez: ekran kartı anisotropic filtering destekliyor mu, en fazla kaç x
+    void anisotropyInfo(bool supported, float maxAnisotropy);
 
 protected:
     void initializeGL() override;
@@ -60,6 +64,12 @@ private:
     void notifyMatrixChanged();
     void buildLightMarker();
     QVector3D lightWorldPos() const;
+
+    // ---- TEXTURE ----
+    static QImage makeCheckerImage();   // varsayılan doku: dama tahtası
+    void uploadTexture();               // textureImage -> OpenGL dokusu (context aktif olmalı)
+    void applySamplerSettings();        // wrap + filter ayarlarını bağlı dokuya uygular
+    void drawGround(const QMatrix4x4 &view);
 
     GLfloat tranMatrix[4][4];
     GLfloat scaleMatrix[4][4];
@@ -98,6 +108,18 @@ private:
     bool lastRotArbitrary = false;
     double lastRotPivot[3] = {0, 0, 0};
 
+    // ---- TEXTURE ----
+    QOpenGLTexture *texture = nullptr;  // GPU'daki doku
+    QImage textureImage;                // dokunun kaynağı (checker ya da yüklenen resim)
+    bool textureEnabled = false;
+    int mappingMode = 0;     // 0 = per-vertex UV, 1 = planar, 2 = spherical, 3 = cylindrical
+    int wrapMode = 0;        // 0 = Repeat, 1 = Clamp to Edge, 2 = Mirrored Repeat
+    int filterMode = 2;      // 0 = Nearest, 1 = Bilinear, 2 = Trilinear (mipmap), 3 = Anisotropic
+    float uvScale = 1.0f;    // tiling
+    bool groundVisible = false;
+    bool anisoSupported = false;
+    float maxAniso = 1.0f;
+
 public slots:
     void restartCube();
     void toggleWireframe();
@@ -107,6 +129,15 @@ public slots:
     void setSpecular(double ks);  // 0..1
     void setAttenuation(double k);  // 0 = kapalı
     void setLightIntensity(double cd);  // kandela
+    // TEXTURE
+    void setTextureEnabled(bool on);
+    void setTextureImage(const QImage &image);
+    void useCheckerTexture();
+    void setMappingMode(int mode);
+    void setWrapMode(int mode);
+    void setTextureFilter(int mode);
+    void setUvScale(double scale);
+    void setGroundVisible(bool on);
     void translateCube(double, double, double);
     void rotateCube(double, double, double, double, double, double, bool);
     void scaleCube(double, double, double);

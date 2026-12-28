@@ -9,6 +9,11 @@
 #include <QWheelEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QOpenGLContext>
+
+#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
 
 static const GLfloat vertices[] = {
     -0.25f, -0.25f,  0.25f,  0.25f, -0.25f,  0.25f,  0.25f,  0.25f,  0.25f,// Front
@@ -72,6 +77,37 @@ static const GLfloat normals[] = {
      1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,   // Right
      0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,   // Top
      0,-1, 0,  0,-1, 0,  0,-1, 0,  0,-1, 0,  0,-1, 0,  0,-1, 0,   // Bottom
+};
+
+// TEXTURE: köşe başına doku koordinatları (u, v), vertices[] ile aynı sıra.
+// Her yüz dışarıdan bakıldığında sol alt (0,0), sağ üst (1,1) olacak şekilde dizildi;
+// altı yüzün köşe sırası aynı düzende olduğu için hepsi aynı 6 UV'yi kullanır.
+#define FACE_UV 0,0, 1,0, 1,1,  1,1, 0,1, 0,0
+static const GLfloat texCoords[] = {
+    FACE_UV,   // Front
+    FACE_UV,   // Back
+    FACE_UV,   // Left
+    FACE_UV,   // Right
+    FACE_UV,   // Top
+    FACE_UV,   // Bottom
+};
+#undef FACE_UV
+
+// TEXTURE: filtreleme farkını görmek için büyük, kameradan uzaklaşan zemin düzlemi.
+// Küpün hemen altında (küp -0.25'te bitiyor), 40 x 40 birim; doku 20 kez tekrar eder.
+static constexpr GLfloat kGroundY = -0.26f, kGroundE = 20.0f, kGroundTiles = 20.0f;
+static const GLfloat groundVertices[] = {
+    -kGroundE, kGroundY,  kGroundE,   kGroundE, kGroundY,  kGroundE,   kGroundE, kGroundY, -kGroundE,
+     kGroundE, kGroundY, -kGroundE,  -kGroundE, kGroundY, -kGroundE,  -kGroundE, kGroundY,  kGroundE,
+};
+static const GLfloat groundUV[] = {
+    0, 0,  kGroundTiles, 0,  kGroundTiles, kGroundTiles,
+    kGroundTiles, kGroundTiles,  0, kGroundTiles,  0, 0,
+};
+static const GLfloat groundNormals[] = { 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0 };
+static const GLfloat groundColors[] = {
+    0.5f,0.5f,0.5f,1, 0.5f,0.5f,0.5f,1, 0.5f,0.5f,0.5f,1,
+    0.5f,0.5f,0.5f,1, 0.5f,0.5f,0.5f,1, 0.5f,0.5f,0.5f,1,
 };
 
 // Varsayılan ışık konumu, kullanıcı koordinatlarında (arayüzdeki x, y, z ile aynı):
@@ -149,6 +185,106 @@ MyPanelOpenGL::MyPanelOpenGL(QWidget *parent) : QOpenGLWidget(parent)
 
 MyPanelOpenGL::~MyPanelOpenGL()
 {
+    // Doku GPU'da duruyor: silmek için GL context'i aktif olmalı
+    makeCurrent();
+    delete texture;
+    doneCurrent();
+}
+
+// ======================= TEXTURE =======================
+
+// Varsayılan doku: 256x256, 8x8 kareli dama tahtası. Program içinde üretilir, dosya gerekmez.
+// Sol üst kare kırmızı: dokunun yüzeyde dönüp dönmediği / aynalanıp aynalanmadığı görülsün.
+QImage MyPanelOpenGL::makeCheckerImage()
+{
+    const int size = 256, cell = size / 8;
+    QImage img(size, size, QImage::Format_RGBA8888);
+    for(int y = 0; y < size; ++y)
+        for(int x = 0; x < size; ++x){
+            bool dark = ((x / cell) + (y / cell)) % 2 == 1;
+            QColor c = dark ? QColor(55, 58, 68) : QColor(235, 235, 235);
+            if(x < cell && y < cell) c = QColor(220, 60, 60);
+            img.setPixelColor(x, y, c);
+        }
+    return img;
+}
+
+// QImage (CPU) -> QOpenGLTexture (GPU). Mipmap zinciri burada bir kez üretilir
+// (glGenerateMipmap); trilinear/anisotropic filtre bu seviyeleri kullanır.
+void MyPanelOpenGL::uploadTexture()
+{
+    delete texture;
+
+    QImage img = textureImage;
+    GLint maxSize = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);  // ekran kartının kabul ettiği en büyük boyut
+    if(maxSize > 0 && (img.width() > maxSize || img.height() > maxSize))
+        img = img.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+
+    // QImage'in ilk satırı resmin üstüdür, OpenGL'de ise v = 0 resmin altıdır: dikey çevir
+    texture = new QOpenGLTexture(img.mirrored(), QOpenGLTexture::GenerateMipMaps);
+}
+
+// Wrapping ve filtering, dokuya bağlı ayarlardır (glTexParameter). Her karede bağlandıktan
+// sonra uygulanır; böylece UI'dan değiştirmek için GL context'ine ihtiyaç kalmaz.
+void MyPanelOpenGL::applySamplerSettings()
+{
+    // Wrapping: [0,1] dışındaki UV'lerde ne olacağı
+    static const QOpenGLTexture::WrapMode wraps[] = {
+        QOpenGLTexture::Repeat,          // tekrar et (u = 1.3 -> 0.3)
+        QOpenGLTexture::ClampToEdge,     // kenar pikselini uzat
+        QOpenGLTexture::MirroredRepeat,  // aynalayarak tekrar et
+    };
+    texture->setWrapMode(wraps[wrapMode]);
+
+    // Filtering: (küçültme, büyütme) filtreleri
+    switch(filterMode){
+    case 0:  // Nearest neighbour: en yakın teksel, bloklu görünüm / uzakta titreşim
+        texture->setMinMagFilters(QOpenGLTexture::Nearest, QOpenGLTexture::Nearest);
+        break;
+    case 1:  // Bilinear: en yakın 4 teksel ağırlıklı ortalama, mipmap yok
+        texture->setMinMagFilters(QOpenGLTexture::Linear, QOpenGLTexture::Linear);
+        break;
+    default: // Trilinear: iki mip seviyesinde bilinear + aralarında doğrusal geçiş
+        texture->setMinMagFilters(QOpenGLTexture::LinearMipMapLinear, QOpenGLTexture::Linear);
+        break;
+    }
+    // Anisotropic: trilinear + eğik bakılan yüzeylerde uzun eksen boyunca daha fazla örnek
+    // (1 = kapalı)
+    if(anisoSupported)
+        texture->setMaximumAnisotropy(filterMode == 3 ? maxAniso : 1.0f);
+}
+
+void MyPanelOpenGL::setTextureImage(const QImage &image)
+{
+    textureImage = image;
+    if(!isValid()) return;  // GL henüz hazır değil: initializeGL yükleyecek
+    makeCurrent();          // UI'dan çağrıldık; GL komutları için context'i aktif et
+    uploadTexture();
+    doneCurrent();
+    update();
+}
+
+void MyPanelOpenGL::useCheckerTexture()  { setTextureImage(makeCheckerImage()); }
+void MyPanelOpenGL::setTextureEnabled(bool on) { textureEnabled = on; update(); }
+void MyPanelOpenGL::setMappingMode(int mode)   { mappingMode = mode; update(); }
+void MyPanelOpenGL::setWrapMode(int mode)      { wrapMode = mode; update(); }
+void MyPanelOpenGL::setTextureFilter(int mode) { filterMode = mode; update(); }
+void MyPanelOpenGL::setUvScale(double scale)   { uvScale = (float)scale; update(); }
+void MyPanelOpenGL::setGroundVisible(bool on)  { groundVisible = on; update(); }
+
+void MyPanelOpenGL::drawGround(const QMatrix4x4 &view)
+{
+    shaderProgram.setUniformValue("mMatrix", QMatrix4x4());  // zemin dünya koordinatında
+    shaderProgram.setUniformValue("nMatrix", view.normalMatrix());
+    shaderProgram.setUniformValue("shadingMode", shadingMode);
+    shaderProgram.setUniformValue("useTexture", textureEnabled ? 1 : 0);
+    shaderProgram.setUniformValue("mappingMode", 0);  // zemin her zaman kendi UV'lerini kullanır
+    shaderProgram.setAttributeArray("vertex", groundVertices, 3, 0);
+    shaderProgram.setAttributeArray("vertexColor", groundColors, 4, 0);
+    shaderProgram.setAttributeArray("vertexNormal", groundNormals, 3, 0);
+    shaderProgram.setAttributeArray("vertexUV", groundUV, 2, 0);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
 void MyPanelOpenGL::buildGrids()
@@ -243,7 +379,18 @@ void MyPanelOpenGL::initializeGL(){
     shaderProgram.bindAttributeLocation("vertex", 0);
     shaderProgram.bindAttributeLocation("vertexColor", 1);
     shaderProgram.bindAttributeLocation("vertexNormal", 2);
+    shaderProgram.bindAttributeLocation("vertexUV", 3);
     shaderProgram.link();
+
+    // TEXTURE: anisotropic filtering bir eklentidir (GL_EXT_texture_filter_anisotropic);
+    // varsa ekran kartının izin verdiği en büyük değeri sorgula
+    anisoSupported = context()->hasExtension("GL_EXT_texture_filter_anisotropic");
+    if(anisoSupported) glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAniso);
+    emit anisotropyInfo(anisoSupported, maxAniso);
+
+    // Varsayılan doku: checker (kullanıcı daha önce resim seçmediyse)
+    if(textureImage.isNull()) textureImage = makeCheckerImage();
+    uploadTexture();
 
     numCubeVertices = 36;
 
@@ -323,6 +470,12 @@ void MyPanelOpenGL::paintGL(){
     shaderProgram.setUniformValue("attenuation", attenuation);
     shaderProgram.setUniformValue("lightIntensity", lightIntensity);
     shaderProgram.setUniformValue("shadingMode", 0);  // ızgara ve eksenler aydınlatılmaz
+    shaderProgram.setUniformValue("useTexture", 0);   // ...ve dokusuz çizilir
+    // TEXTURE: dokuyu texture unit 0'a bağla, sampler'a "unit 0'dan oku" de
+    texture->bind(0);
+    applySamplerSettings();
+    shaderProgram.setUniformValue("tex", 0);
+    shaderProgram.setUniformValue("uvScale", uvScale);
     shaderProgram.enableAttributeArray("vertex");
     shaderProgram.enableAttributeArray("vertexColor");
 
@@ -332,11 +485,17 @@ void MyPanelOpenGL::paintGL(){
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     shaderProgram.setUniformValue("mMatrix", QMatrix4x4());
     int gridIndex = (viewMode == 1) ? 1 : (viewMode == 2) ? 2 : 0;
-    drawLines(grids[gridIndex]);
+    // Zemin açıkken yatay (XZ) ızgara gizlenir; zeminin üstünde havada asılı durmasın
+    if(!(groundVisible && gridIndex == 0)) drawLines(grids[gridIndex]);
     glLineWidth(2.0f);
     drawLines(axes);
     if(shadingMode != 0) drawLines(lightMarker);  // ışık yalnızca aydınlatma açıkken gösterilir
     glLineWidth(1.0f);
+
+    // TEXTURE: zemin düzlemi (filtreleme karşılaştırması için)
+    shaderProgram.enableAttributeArray("vertexNormal");
+    shaderProgram.enableAttributeArray("vertexUV");
+    if(groundVisible) drawGround(view);
 
     // Küp
     if(wireframeState){
@@ -355,13 +514,18 @@ void MyPanelOpenGL::paintGL(){
     shaderProgram.setUniformValue("nMatrix", (view * toQMatrix(mMatrix)).normalMatrix());
     // Wireframe'de aydınlatma anlamsız: kenarlar düz renkte çizilir
     shaderProgram.setUniformValue("shadingMode", wireframeState ? 0 : shadingMode);
-    shaderProgram.enableAttributeArray("vertexNormal");
+    // Wireframe'de doku da kullanılmaz
+    shaderProgram.setUniformValue("useTexture", (textureEnabled && !wireframeState) ? 1 : 0);
+    shaderProgram.setUniformValue("mappingMode", mappingMode);
     shaderProgram.setAttributeArray("vertex", vertices,3 ,0);
     shaderProgram.setAttributeArray("vertexColor", colors, 4, 0);
     shaderProgram.setAttributeArray("vertexNormal", normals, 3, 0);
+    shaderProgram.setAttributeArray("vertexUV", texCoords, 2, 0);
     glDrawArrays(GL_TRIANGLES, 0, numCubeVertices);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     shaderProgram.disableAttributeArray("vertexNormal");
+    shaderProgram.disableAttributeArray("vertexUV");
+    texture->release();
 
     //Disable the vertex attribute and release the shader program from memory
     shaderProgram.disableAttributeArray("vertex");

@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <QScrollBar>
 #include <QStyle>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QStandardItemModel>
 
 OpenGLApp::OpenGLApp(QWidget *parent) :
     QMainWindow(parent),
@@ -72,6 +76,61 @@ OpenGLApp::OpenGLApp(QWidget *parent) :
     });
     ui->panelGL->setLightIntensity(ui->intensityValue->value());
     sendLight();
+
+    // ---- TEXTURE ----
+    // Grubun başlığındaki kutu dokuyu açar/kapatır
+    connect(ui->textureGroup, &QGroupBox::toggled, ui->panelGL, &MyPanelOpenGL::setTextureEnabled);
+
+    // Doku kaynağı: program içi checker ya da diskten resim
+    connect(ui->checkerButton, &QPushButton::clicked, this, [this]{
+        ui->panelGL->useCheckerTexture();
+        ui->textureInfo->setText(QString::fromUtf8("Checker 256×256"));
+    });
+    connect(ui->loadTextureButton, &QPushButton::clicked, this, [this]{
+        QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Doku resmi seç"), QString(),
+                           "Resimler (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)");
+        if(path.isEmpty()) return;  // iptal
+        QImage img(path);
+        if(img.isNull()){
+            QMessageBox::warning(this, "Texture", QString::fromUtf8("Resim açılamadı:\n") + path);
+            return;
+        }
+        ui->panelGL->setTextureImage(img);
+        ui->textureInfo->setText(QString::fromUtf8("%1  %2×%3")
+                                     .arg(QFileInfo(path).fileName()).arg(img.width()).arg(img.height()));
+    });
+
+    connect(ui->mappingCombo, &QComboBox::currentIndexChanged, ui->panelGL, &MyPanelOpenGL::setMappingMode);
+    connect(ui->wrapCombo,    &QComboBox::currentIndexChanged, ui->panelGL, &MyPanelOpenGL::setWrapMode);
+    connect(ui->filterCombo,  &QComboBox::currentIndexChanged, ui->panelGL, &MyPanelOpenGL::setTextureFilter);
+    connect(ui->groundCheck,  &QCheckBox::toggled,             ui->panelGL, &MyPanelOpenGL::setGroundVisible);
+
+    // Tiling: kaydırıcı ve kutu birbirini günceller (1x..8x)
+    connect(ui->tilingSlider, &QSlider::valueChanged, ui->tilingValue, &QSpinBox::setValue);
+    connect(ui->tilingValue, &QSpinBox::valueChanged, this, [this](int v){
+        const QSignalBlocker block(ui->tilingSlider);
+        ui->tilingSlider->setValue(v);
+        ui->panelGL->setUvScale(v);
+    });
+
+    // Anisotropic desteklenmiyorsa seçenek devre dışı; destekleniyorsa en büyük değeri göster
+    connect(ui->panelGL, &MyPanelOpenGL::anisotropyInfo, this, [this](bool ok, float maxAniso){
+        if(ok){
+            ui->filterCombo->setItemText(3, QString("Anisotropic (%1x)").arg(maxAniso));
+        }else{
+            ui->filterCombo->setItemText(3, QString::fromUtf8("Anisotropic (desteklenmiyor)"));
+            if(auto *m = qobject_cast<QStandardItemModel*>(ui->filterCombo->model()))
+                m->item(3)->setEnabled(false);
+        }
+    });
+
+    // Başlangıçta panel ile arayüzdeki değerler aynı olsun
+    ui->panelGL->setTextureEnabled(ui->textureGroup->isChecked());
+    ui->panelGL->setMappingMode(ui->mappingCombo->currentIndex());
+    ui->panelGL->setWrapMode(ui->wrapCombo->currentIndex());
+    ui->panelGL->setTextureFilter(ui->filterCombo->currentIndex());
+    ui->panelGL->setUvScale(ui->tilingValue->value());
+    ui->panelGL->setGroundVisible(ui->groundCheck->isChecked());
 
     // Mirror ve shear eksen seçimleri aynı groupbox içinde; birbirini etkilemesinler diye ayrı gruplar
     auto *mirrorGroup = new QButtonGroup(this);
