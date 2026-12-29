@@ -68,6 +68,8 @@ open UfuksCAD.app
 
 ## Texture Mapping
 
+![Checker dokusu uygulanmış küp ve Texture paneli](img/texture.png)
+
 Computer Graphics dersi Texture Mapping raporundaki tekniklerin bu projeye uygulanışı.
 Arayüzde sol paneldeki **Texture** grubundan kullanılır; grubun başlığındaki kutu dokuyu açar/kapatır.
 
