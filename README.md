@@ -3,6 +3,8 @@
 Bilgisayar Grafikleri dersi için geliştirilmiş, Qt 6 ve OpenGL ile yazılmış etkileşimli bir 3B küp uygulaması.
 Küpe geometrik dönüşümler uygulanabilir; aydınlatma, shading ve doku ayarları arayüzden canlı olarak değiştirilebilir.
 
+![Ufuk's CAD arayüzü](img/arayuz.png)
+
 > Bu proje, Jesse Wayde Brandão'nun [Cube-Program](https://github.com/Jessewb786/Cube-Program) projesi (MIT lisansı) üzerine geliştirilmiştir.
 
 ## Orijinal projeden gelenler ve eklenenler
